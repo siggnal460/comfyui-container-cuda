@@ -1,8 +1,8 @@
-FROM docker.io/pytorch/pytorch:2.13.0-cuda13.0-cudnn9-runtime
+FROM docker.io/pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime
 
-LABEL version="3.7" maintainer="siggnal460 <siggnal@proton.me>"
+LABEL version="4.0" maintainer="siggnal460 <siggnal@proton.me>"
 
-LABEL org.opencontainers.image.description "ComfyUI 0.48.2, pytorch 2.13.0, CUDA 13.0"
+LABEL org.opencontainers.image.description "ComfyUI 0.48.2, pytorch 2.15.0, CUDA 13.2"
 
 ENV COMFYUI_ARGS=""
 

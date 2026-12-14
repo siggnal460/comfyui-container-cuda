@@ -50,7 +50,7 @@ for custom_node_directory in /app/custom_nodes/*; do
 done
 
 ## RUN CONTAINER
-launch_cmd="/usr/bin/python3 main.py --listen 0.0.0.0 --port 8188 --disable-auto-launch --enable-manager --reserve-vram 4.0 --disable-cuda-malloc --use-pytorch-cross-attention"
+launch_cmd="/usr/bin/python3 main.py --listen 0.0.0.0 --port 8188 --disable-auto-launch --enable-manager --disable-cuda-malloc --use-pytorch-cross-attention"
 
 if [[ ! -z "$COMFYUI_ARGS" ]]; then
   args="${COMFYUI_ARGS//\"/}" # Remove quotes
