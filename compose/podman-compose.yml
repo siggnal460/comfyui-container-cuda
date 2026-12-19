@@ -9,6 +9,7 @@ services:
         volumes:
             - ./models:/app/models:rw
             - ./custom_nodes:/app/custom_nodes:rw
+            - ./venv:/app/venv:rw
             - ./input:/app/input:rw
             - ./output:/app/output:rw
             - ./user:/app/user/default:rw

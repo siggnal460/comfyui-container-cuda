@@ -59,6 +59,7 @@ LABEL org.opencontainers.image.description="ComfyUI 0.49.3, ComfyUI-Manager 4.6,
 
 ENV COMFYUI_ARGS="" \
     USE_SAGEATTENTION="false" \
+    REBUILD_VENV="false" \
     PYTORCH_ALLOC_CONF=expandable_segments:True \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_ROOT_USER_ACTION=ignore \
@@ -68,6 +69,7 @@ RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install --assume-yes --no-install-recommends \
         git \
         sudo \
+        python3-venv \
         libgl1 \
         libglx-mesa0 \
         ffmpeg \

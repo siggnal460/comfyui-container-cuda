@@ -10,7 +10,7 @@ A simple ComfyUI and ComfyUI-Manager container, with optional [SageAttention](ht
 Podman is used with these examples as that is what I use. I don't imagine you would need to make many tweaks to use these examples with Docker, however.
 
 > [!TIP]
-> Because Python dependencies are installed on container start, when installing custom nodes you will probably need to restart the container completely (i.e. `podman restart comfyui`) for it to work. This also means the more custom nodes you have, the longer the startup process will be. This only applies to a container cold start, however, not when doing so from within ComfyUI.
+> Mount a volume at `/app/venv` (see the examples below). Custom node Python packages are installed into a virtual environment there, so they persist across container restarts, recreation and image updates within the same PyTorch version. On start, only custom nodes whose `requirements.txt` changed since the last start get their requirements installed. Without the volume everything still works, but requirements are reinstalled whenever the container is recreated.
 
 > [!TIP]
 > You may need to change the settings in your userdata folder in __manager/config.ini in order to install custom nodes or perform other actions
@@ -30,6 +30,7 @@ podman run \
     --env USE_SAGEATTENTION="false" \
     --volume "</path/to/models/folder>:/app/models:rw" \
     --volume "</path/to/custom_nodes/folder>:/app/custom_nodes:rw" \
+    --volume "</path/to/venv>:/app/venv:rw" \
     --volume "</path/to/input>:/app/input:rw" \
     --volume "</path/to/output>:/app/output:rw" \
     --volume "</path/to/userdata>:/app/user:rw" \
@@ -51,6 +52,7 @@ virtualisation.oci-containers.containers = {
       "</path/to/output>:/app/output:rw"
       "</path/to/userdata>:/app/user:rw"
       "</path/to/custom_nodes>:/app/custom_nodes:rw"
+      "</path/to/venv>:/app/venv:rw"
     ];
     environment = {
       PUID = "<desired-uid>";
@@ -79,6 +81,10 @@ SageAttention 2.2.0 is compiled into the image but disabled by default. Set `USE
 The kernels are built for compute capabilities 8.0, 8.6, 8.9, 9.0 and 12.0 (RTX 30xx/40xx/50xx, A100, H100 and similar). Leave it disabled on older GPUs. To build for other architectures, override the build argument, e.g. `podman build --build-arg TORCH_CUDA_ARCH_LIST="8.6" -t comfyui .`
 
 If `COMFYUI_ARGS` already contains an attention flag (e.g. `--use-flash-attention`), that flag is used and `USE_SAGEATTENTION` is ignored, since ComfyUI only accepts one.
+
+### REBUILD_VENV
+
+Set `REBUILD_VENV="true"` for one start to delete and recreate the Python environment in `/app/venv` and reinstall every custom node's requirements. Useful if the environment gets into a bad state, or to clear out packages from custom nodes you have removed. The environment is also rebuilt automatically when a new image ships a different Python or PyTorch version.
 
 ### PUID and PGID
 
