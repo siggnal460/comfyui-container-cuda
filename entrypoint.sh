@@ -50,10 +50,24 @@ for custom_node_directory in /app/custom_nodes/*; do
 done
 
 ## RUN CONTAINER
-launch_cmd="/usr/bin/python3 main.py --listen 0.0.0.0 --port 8188 --disable-auto-launch --enable-manager --disable-cuda-malloc --use-pytorch-cross-attention"
+launch_cmd="/usr/bin/python3 main.py --listen 0.0.0.0 --port 8188 --disable-auto-launch --enable-manager --disable-cuda-malloc"
 
-if [[ ! -z "$COMFYUI_ARGS" ]]; then
-  args="${COMFYUI_ARGS//\"/}" # Remove quotes
+args="${COMFYUI_ARGS//\"/}" # Remove quotes
+
+# ComfyUI only accepts one attention flag, so pick exactly one:
+# an explicit flag in COMFYUI_ARGS wins, then USE_SAGEATTENTION, then PyTorch's.
+if [[ " $args " =~ \ --use-[a-z-]+-attention\  ]]; then
+  if [[ "${USE_SAGEATTENTION,,}" =~ ^(1|true|yes|on)$ ]]; then
+    emphatic_echo "COMFYUI_ARGS already sets an attention backend, ignoring USE_SAGEATTENTION..."
+  fi
+elif [[ "${USE_SAGEATTENTION,,}" =~ ^(1|true|yes|on)$ ]]; then
+  launch_cmd+=" --use-sage-attention"
+  emphatic_echo "SageAttention enabled..."
+else
+  launch_cmd+=" --use-pytorch-cross-attention"
+fi
+
+if [[ ! -z "$args" ]]; then
   launch_cmd+=" $args"
   emphatic_echo "Running container with extra arguments $args..."
 fi
@@ -66,7 +80,8 @@ else
   id -u $PUID >/dev/null 2>&1 || useradd --uid $PUID --gid $PGID --create-home comfyui-user
   chown --recursive $PUID:$PGID /app
   export PATH=$PATH:/home/comfyui-user/.local/bin
-  sudo_cmd="sudo --set-home --preserve-env=PATH --preserve-env=PIP_BREAK_SYSTEM_PACKAGES --user #$PUID "
+  # sudo resets the environment, so pass through the variables ComfyUI and pip rely on.
+  sudo_cmd="sudo --set-home --preserve-env=PATH,PYTORCH_ALLOC_CONF,PIP_BREAK_SYSTEM_PACKAGES,PIP_ROOT_USER_ACTION,PIP_CONSTRAINT --user #$PUID "
   launch_cmd="${sudo_cmd}${launch_cmd}"
   emphatic_echo "Running container as UID $PUID and GID $PGID..."
 fi

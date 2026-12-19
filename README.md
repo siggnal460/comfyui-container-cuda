@@ -1,6 +1,6 @@
 # comfyui-container-cuda
 
-A simple ComfyUI and ComfyUI-Manager container.
+A simple ComfyUI and ComfyUI-Manager container, with optional [SageAttention](https://github.com/thu-ml/SageAttention) support.
 
 > [!IMPORTANT]
 > Custom node compatability (while generally good) is not guaranteed to work with this container.
@@ -27,6 +27,7 @@ podman run \
     --env PUID="<desired-uid>" \
     --env PGID="<desired-gid>" \
     --env COMFYUI_ARGS="<desired-arguments>" \
+    --env USE_SAGEATTENTION="false" \
     --volume "</path/to/models/folder>:/app/models:rw" \
     --volume "</path/to/custom_nodes/folder>:/app/custom_nodes:rw" \
     --volume "</path/to/input>:/app/input:rw" \
@@ -55,6 +56,7 @@ virtualisation.oci-containers.containers = {
       PUID = "<desired-uid>";
       PGID = "<desired-gid>";
       COMFYUI_ARGS = "<desired-arguments>";
+      USE_SAGEATTENTION = "false";
     };
     extraOptions = [
       "--name=comfyui"
@@ -70,16 +72,32 @@ virtualisation.oci-containers.containers = {
 
 You can pass additional arguments to ComfyUI's main.py script via this env variable. For example, `COMFYUI_ARGS="--lowvram --preview-method auto"` will run ComfyUI in low-vram mode with preview mode set to auto.
 
+### USE_SAGEATTENTION
+
+SageAttention 2.2.0 is compiled into the image but disabled by default. Set `USE_SAGEATTENTION="true"` to launch ComfyUI with `--use-sage-attention` instead of the default `--use-pytorch-cross-attention`. This can noticeably speed up sampling, especially for video models.
+
+The kernels are built for compute capabilities 8.0, 8.6, 8.9, 9.0 and 12.0 (RTX 30xx/40xx/50xx, A100, H100 and similar). Leave it disabled on older GPUs. To build for other architectures, override the build argument, e.g. `podman build --build-arg TORCH_CUDA_ARCH_LIST="8.6" -t comfyui .`
+
+If `COMFYUI_ARGS` already contains an attention flag (e.g. `--use-flash-attention`), that flag is used and `USE_SAGEATTENTION` is ignored, since ComfyUI only accepts one.
+
 ### PUID and PGID
 
 In cases you don't want to run rootless, you can also set the PUID and PGID environmental variables to the user running the ComfyUI service on the host. I recommend using a service account for this. If these are not set, the container will be run by the user running the container. If using PUID and PGID, ensure whatever folders you mount in the container with the "volume" flag are accessible to that UID and GID.
 
+## Pinned PyTorch
+
+The image's `torch`, `torchvision`, `torchaudio` and `triton` versions are pinned through a pip constraints file (`PIP_CONSTRAINT=/etc/pip-constraints.txt`). This stops custom node requirements from silently replacing PyTorch, which would break the CUDA build and SageAttention. A custom node that requires a different PyTorch version will fail to install its requirements instead; you'll see the error in red in the container log. To lift the pin (at your own risk), set `PIP_CONSTRAINT=""`.
+
 ## Versioning
 
-Major versions of the container follow CUDA versioning. Ensure you use a container version matching your host machines CUDA version. Currently only CUDA 13.0 is updated.
+Major versions of the container follow CUDA versioning. Ensure your host's NVIDIA driver supports the container's CUDA version. Currently only CUDA 13.5 is updated.
+
+Images are tagged with the exact version (e.g. `v5.0`), the CUDA line (e.g. `cuda13.5`) and the commit (`sha-<commit>`). `latest` always points at the newest CUDA line. Pin `cuda13.5` if you don't want a future major version to be pulled automatically.
 
 | Major Version | CUDA Version |
 | --- | --- |
 | 1.x | 12.8 |
 | 2.x | 12.9 |
 | 3.x | 13.0 |
+| 4.x | 13.2 |
+| 5.x | 13.5 |
