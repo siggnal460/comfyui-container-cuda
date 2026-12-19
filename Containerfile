@@ -40,9 +40,14 @@ RUN python3 -m pip install \
         torch==${TORCH_VERSION} && \
     python3 -m pip install ninja packaging setuptools wheel
 
+# SageAttention hard-codes -std=c++17, but PyTorch 2.13+ headers need C++20.
+# Drop the flag so torch.utils.cpp_extension picks the standard matching the
+# installed torch (the same fix upstream applied to SageAttention3 in 863ffbd).
 RUN git clone https://github.com/thu-ml/SageAttention.git /build/SageAttention && \
     cd /build/SageAttention && \
     git -c advice.detachedHead=false checkout tags/${SAGEATTENTION_VERSION} && \
+    sed -i 's/"-std=c++17",[[:space:]]*//' setup.py && \
+    ! grep -n 'std=c++17' setup.py && \
     python3 -m pip wheel --no-build-isolation --no-deps --wheel-dir /build/wheels . && \
     rm -rf /build/SageAttention
 
