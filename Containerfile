@@ -15,8 +15,12 @@ ARG TORCH_VERSION
 ARG SAGEATTENTION_VERSION=v2.2.0
 # Ampere, Ada, Hopper and Blackwell (consumer). No GPU is needed at build time.
 ARG TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;12.0"
-# Each nvcc job is memory hungry; keep parallelism low so CI runners don't OOM.
+# SageAttention compiles every kernel for every target architecture, and each
+# compiler process can use several GB of RAM. Total compiler processes is
+# roughly MAX_JOBS x NVCC_THREADS; keep it low so 16 GB CI runners don't run out
+# of memory. Raise these on a bigger machine for a much faster build.
 ARG MAX_JOBS=2
+ARG NVCC_THREADS=1
 ARG EXT_PARALLEL=1
 
 ENV TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST} \
@@ -43,11 +47,14 @@ RUN python3 -m pip install \
 # SageAttention hard-codes -std=c++17, but PyTorch 2.13+ headers need C++20.
 # Drop the flag so torch.utils.cpp_extension picks the standard matching the
 # installed torch (the same fix upstream applied to SageAttention3 in 863ffbd).
+# Also replace its hard-coded `nvcc --threads=8` with NVCC_THREADS (see above).
 RUN git clone https://github.com/thu-ml/SageAttention.git /build/SageAttention && \
     cd /build/SageAttention && \
     git -c advice.detachedHead=false checkout tags/${SAGEATTENTION_VERSION} && \
     sed -i 's/"-std=c++17",[[:space:]]*//' setup.py && \
     ! grep -n 'std=c++17' setup.py && \
+    sed -i "s/\"--threads=8\"/\"--threads=${NVCC_THREADS}\"/" setup.py && \
+    grep -q "\"--threads=${NVCC_THREADS}\"" setup.py && \
     python3 -m pip wheel --no-build-isolation --no-deps --wheel-dir /build/wheels . && \
     rm -rf /build/SageAttention
 

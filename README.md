@@ -78,7 +78,7 @@ You can pass additional arguments to ComfyUI's main.py script via this env varia
 
 SageAttention 2.2.0 is compiled into the image but disabled by default. Set `USE_SAGEATTENTION="true"` to launch ComfyUI with `--use-sage-attention` instead of the default `--use-pytorch-cross-attention`. This can noticeably speed up sampling, especially for video models.
 
-The kernels are built for compute capabilities 8.0, 8.6, 8.9, 9.0 and 12.0 (RTX 30xx/40xx/50xx, A100, H100 and similar). Leave it disabled on older GPUs. To build for other architectures, override the build argument, e.g. `podman build --build-arg TORCH_CUDA_ARCH_LIST="8.6" -t comfyui .`
+The kernels are built for compute capabilities 8.0, 8.6, 8.9, 9.0 and 12.0 (RTX 30xx/40xx/50xx, A100, H100 and similar). Leave it disabled on older GPUs. To build for other architectures, override the build argument, e.g. `podman build --build-arg TORCH_CUDA_ARCH_LIST="8.6" -t comfyui .`. The compile is slow and memory hungry; on a machine with plenty of RAM, raise `--build-arg MAX_JOBS=<n>` and `--build-arg NVCC_THREADS=<n>` to speed it up.
 
 If `COMFYUI_ARGS` already contains an attention flag (e.g. `--use-flash-attention`), that flag is used and `USE_SAGEATTENTION` is ignored, since ComfyUI only accepts one.
 
