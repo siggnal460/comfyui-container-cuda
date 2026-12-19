@@ -3,5 +3,6 @@ compose/input/
 compose/models/
 compose/output/
 compose/user/
+compose/venv/
 compose/workflows/
 

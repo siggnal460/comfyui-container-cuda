@@ -1,22 +1,30 @@
 name: Deploy Container
 
 env:
-  IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}
-  IMAGE_REGISTRY_USER: ${{ github.actor }}
-  IMAGE_REGISTRY_PASSWORD: ${{ github.token }}
-  IMAGE_TAGS: "v3.1 latest"
-  APP_NAME: "comfyui-container-cuda"
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/comfyui-container-cuda
+  # Container version for this branch; major version follows CUDA.
+  IMAGE_VERSION: "v5.0"
+  CUDA_TAG: "cuda13.5"
+  # Only builds of this branch may move the `latest` tag.
+  LATEST_BRANCH: "cuda13.5"
 
 on:
   workflow_dispatch:
   push:
-    branches: [ "master", "cuda13.0", "cuda12.9" ]
+    branches: [ "master", "cuda13.5" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
 
   ghcr-deploy:
     name: Build and deploy to Github container repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    # Compiling SageAttention without a warm cache takes a while.
+    timeout-minutes: 300
     environment: production
     permissions:
       contents: read
@@ -24,42 +32,49 @@ jobs:
 
     steps:
     - name: Check out repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
-    - name: Determine image tags
-      if: env.IMAGE_TAGS == ''
-      run: |
-        echo "IMAGE_TAGS=latest ${GITHUB_SHA::12}" | tee -a $GITHUB_ENV
-
-    # https://github.com/redhat-actions/buildah-build#readme
-    - name: Build from Containerfile
-      id: build-image
-      uses: redhat-actions/buildah-build@v2
-      with:
-        image: ${{ env.APP_NAME }}
-        tags: ${{ env.IMAGE_TAGS }}
-        dockerfiles: |
-          ./Containerfile
-
-    # To help mitigate space issues
+    # Free space before building: the CUDA devel image used to compile
+    # SageAttention plus the runtime image need a lot of room.
     - name: Free Disk Space (Ubuntu)
-      uses: jlumbroso/free-disk-space@main
+      uses: jlumbroso/free-disk-space@v2.0.0
       with:
-        tool-cache: false
+        tool-cache: true
         android: true
         dotnet: true
         haskell: true
         large-packages: true
-        docker-images: false
-        swap-storage: true
-        
-    # https://github.com/redhat-actions/push-to-registry#readme
-    - name: Push to registry
-      id: push-image
-      uses: redhat-actions/push-to-registry@v2
+        docker-images: true
+        # Keep swap: nvcc can use a lot of memory.
+        swap-storage: false
+
+    - name: Determine image tags
+      id: tags
+      run: |
+        tags="${IMAGE_NAME}:${IMAGE_VERSION},${IMAGE_NAME}:${CUDA_TAG},${IMAGE_NAME}:sha-${GITHUB_SHA::12}"
+        if [ "${GITHUB_REF_NAME}" = "${LATEST_BRANCH}" ]; then
+          tags="${tags},${IMAGE_NAME}:latest"
+        fi
+        echo "tags=${tags}" | tee -a "$GITHUB_OUTPUT"
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Log in to registry
+      uses: docker/login-action@v4
       with:
-        image: ${{ steps.build-image.outputs.image }}
-        tags: ${{ steps.build-image.outputs.tags }}
-        registry: ${{ env.IMAGE_REGISTRY }}
-        username: ${{ env.IMAGE_REGISTRY_USER }}
-        password: ${{ env.IMAGE_REGISTRY_PASSWORD }}
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+
+    # The registry cache keeps the compiled SageAttention stage between runs, so
+    # it is only rebuilt when its inputs (CUDA, torch, SageAttention) change.
+    - name: Build and push
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        file: ./Containerfile
+        push: true
+        tags: ${{ steps.tags.outputs.tags }}
+        cache-from: type=registry,ref=${{ env.IMAGE_NAME }}:buildcache-${{ env.CUDA_TAG }}
+        cache-to: type=registry,ref=${{ env.IMAGE_NAME }}:buildcache-${{ env.CUDA_TAG }},mode=max,image-manifest=true,oci-mediatypes=true

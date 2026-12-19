@@ -1,37 +1,106 @@
-FROM docker.io/pytorch/pytorch:2.9.1-cuda13.0-cudnn9-runtime
+ARG CUDA_VERSION=13.5.1
+ARG CUDA_TAG=cu135
+ARG TORCH_VERSION=2.16.0
 
-LABEL version="3.1" maintainer="siggnal460 <siggnal@proton.me>"
+################################################################################
+## BUILD STAGE: compile SageAttention
+## The runtime image has no nvcc, so SageAttention's CUDA kernels are compiled
+## here against the same torch version and Python (Ubuntu 24.04 / 3.12) as the
+## final image. Only the resulting wheel is carried over.
+################################################################################
+FROM docker.io/nvidia/cuda:${CUDA_VERSION}-devel-ubuntu24.04 AS sageattention-builder
 
-LABEL org.opencontainers.image.description "ComfyUI 0.7.0, ComfyUI-Manager 4.0.4, pytorch 2.9.1, CUDA 13.0"
+ARG CUDA_TAG
+ARG TORCH_VERSION
+ARG SAGEATTENTION_VERSION=v2.2.0
+# Ampere, Ada, Hopper and Blackwell (consumer). No GPU is needed at build time.
+ARG TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;12.0"
+# Each nvcc job is memory hungry; keep parallelism low so CI runners don't OOM.
+ARG MAX_JOBS=2
+ARG EXT_PARALLEL=1
 
-ENV COMFYUI_ARGS=""
+ENV TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST} \
+    MAX_JOBS=${MAX_JOBS} \
+    EXT_PARALLEL=${EXT_PARALLEL} \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_ROOT_USER_ACTION=ignore \
+    PIP_NO_CACHE_DIR=1
 
-RUN apt update --assume-yes && \
-    apt install --assume-yes \
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install --assume-yes --no-install-recommends \
         git \
-    	sudo \
-        libgl1-mesa-glx \
+        g++ \
+        python3 \
+        python3-dev \
+        python3-pip && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m pip install \
+        --index-url https://download.pytorch.org/whl/${CUDA_TAG} \
+        torch==${TORCH_VERSION} && \
+    python3 -m pip install ninja packaging setuptools wheel
+
+RUN git clone https://github.com/thu-ml/SageAttention.git /build/SageAttention && \
+    cd /build/SageAttention && \
+    git -c advice.detachedHead=false checkout tags/${SAGEATTENTION_VERSION} && \
+    python3 -m pip wheel --no-build-isolation --no-deps --wheel-dir /build/wheels . && \
+    rm -rf /build/SageAttention
+
+################################################################################
+## FINAL STAGE
+################################################################################
+FROM docker.io/pytorch/pytorch:${TORCH_VERSION}-cuda13.5-cudnn9-runtime
+
+ARG COMFYUI_VERSION=v0.49.3
+
+LABEL version="5.0" maintainer="siggnal460 <siggnal@proton.me>"
+
+LABEL org.opencontainers.image.description="ComfyUI 0.49.3, ComfyUI-Manager 4.6, SageAttention 2.2.0, pytorch 2.16.0, CUDA 13.5"
+
+ENV COMFYUI_ARGS="" \
+    USE_SAGEATTENTION="false" \
+    REBUILD_VENV="false" \
+    PYTORCH_ALLOC_CONF=expandable_segments:True \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_ROOT_USER_ACTION=ignore \
+    PIP_CONSTRAINT=/etc/pip-constraints.txt
+
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install --assume-yes --no-install-recommends \
+        git \
+        sudo \
+        python3-venv \
+        libgl1 \
+        libglx-mesa0 \
         ffmpeg \
         libglib2.0-0 && \
-    apt clean && \
     rm -rf /var/lib/apt/lists/*
+
+# Pin the image's torch stack so neither ComfyUI's requirements nor custom node
+# requirements (installed at container start) can replace it. Replacing torch
+# would also break the compiled SageAttention kernels.
+RUN python3 -m pip list --format=freeze | grep -iE '^(torch|torchvision|torchaudio|triton)==' > /etc/pip-constraints.txt && \
+    grep -q '^torch==' /etc/pip-constraints.txt && \
+    cat /etc/pip-constraints.txt
 
 RUN git clone https://github.com/comfyanonymous/ComfyUI.git /app && \
     cd /app && \
-    git -c advice.detachedHead=false checkout tags/v0.7.0
+    git -c advice.detachedHead=false checkout tags/${COMFYUI_VERSION}
 
-RUN git clone https://github.com/ltdrdata/ComfyUI-Manager.git /opt/comfyui-manager && \
-    cd /opt/comfyui-manager && \
-    git -c advice.detachedHead=false checkout tags/4.0.4
+RUN python3 -m pip install --no-cache-dir \
+        --requirement /app/requirements.txt \
+        --requirement /app/manager_requirements.txt \
+        matrix-nio \
+        protobuf
 
-RUN pip install --root-user-action=ignore \
-    --requirement /app/requirements.txt \
-    --requirement /opt/comfyui-manager/requirements.txt
+RUN --mount=type=bind,from=sageattention-builder,source=/build/wheels,target=/tmp/wheels \
+    python3 -m pip install --no-cache-dir --no-deps /tmp/wheels/sageattention-*.whl && \
+    python3 -c "import triton"
 
 WORKDIR /app
 
 EXPOSE 8188
 
-ADD entrypoint.sh /entrypoint.sh
+COPY entrypoint.sh /entrypoint.sh
 
 ENTRYPOINT ["/usr/bin/bash", "/entrypoint.sh"]
