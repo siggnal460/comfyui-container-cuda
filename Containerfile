@@ -23,12 +23,18 @@ ARG MAX_JOBS=2
 ARG NVCC_THREADS=1
 ARG EXT_PARALLEL=1
 
+# LIBRARY_PATH: libcuda.so comes from the host driver at runtime; in this image
+# it only exists as a link stub, which the linker does not search by default.
+# SageAttention's sm90 module links with -lcuda.
 ENV TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST} \
     MAX_JOBS=${MAX_JOBS} \
     EXT_PARALLEL=${EXT_PARALLEL} \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_ROOT_USER_ACTION=ignore \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    LIBRARY_PATH=/usr/local/cuda/lib64/stubs
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install --assume-yes --no-install-recommends \
@@ -44,10 +50,14 @@ RUN python3 -m pip install \
         torch==${TORCH_VERSION} && \
     python3 -m pip install ninja packaging setuptools wheel
 
-# SageAttention hard-codes -std=c++17, but PyTorch 2.13+ headers need C++20.
-# Drop the flag so torch.utils.cpp_extension picks the standard matching the
-# installed torch (the same fix upstream applied to SageAttention3 in 863ffbd).
-# Also replace its hard-coded `nvcc --threads=8` with NVCC_THREADS (see above).
+# Patch SageAttention's setup.py; each sed is checked so a silent no-op fails
+# the build instead of reappearing as a confusing compiler error later.
+# - Drop the hard-coded -std=c++17: PyTorch 2.13+ headers need C++20, and
+#   torch.utils.cpp_extension adds the right standard itself (the same fix
+#   upstream applied to SageAttention3 in 863ffbd).
+# - Replace the hard-coded `nvcc --threads=8` with NVCC_THREADS (see above).
+# - Drop -Xptxas=-v, which prints thousands of lines of per-kernel register
+#   stats and buries real errors in the log.
 RUN git clone https://github.com/thu-ml/SageAttention.git /build/SageAttention && \
     cd /build/SageAttention && \
     git -c advice.detachedHead=false checkout tags/${SAGEATTENTION_VERSION} && \
@@ -55,7 +65,17 @@ RUN git clone https://github.com/thu-ml/SageAttention.git /build/SageAttention &
     ! grep -n 'std=c++17' setup.py && \
     sed -i "s/\"--threads=8\"/\"--threads=${NVCC_THREADS}\"/" setup.py && \
     grep -q "\"--threads=${NVCC_THREADS}\"" setup.py && \
-    python3 -m pip wheel --no-build-isolation --no-deps --wheel-dir /build/wheels . && \
+    sed -i 's/"-Xptxas=-v",[[:space:]]*//' setup.py && \
+    ! grep -n 'Xptxas=-v' setup.py
+
+# On failure, repeat the error lines at the end of the log, so they are visible
+# in the CI summary instead of somewhere in hours of compiler output.
+RUN cd /build/SageAttention && \
+    python3 -m pip wheel --no-build-isolation --no-deps --wheel-dir /build/wheels . 2>&1 | tee /tmp/build.log || { \
+        echo "=================== SageAttention build failed, error summary ==================="; \
+        grep -nE 'error|Error|Killed|cannot find|undefined reference' /tmp/build.log | grep -v 'Werror' | head -40; \
+        exit 1; \
+    } && \
     rm -rf /build/SageAttention
 
 ################################################################################
