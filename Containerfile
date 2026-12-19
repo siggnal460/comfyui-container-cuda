@@ -50,23 +50,15 @@ RUN python3 -m pip install \
         torch==${TORCH_VERSION} && \
     python3 -m pip install ninja packaging setuptools wheel
 
-# Patch SageAttention's setup.py; each sed is checked so a silent no-op fails
-# the build instead of reappearing as a confusing compiler error later.
-# - Drop the hard-coded -std=c++17: PyTorch 2.13+ headers need C++20, and
-#   torch.utils.cpp_extension adds the right standard itself (the same fix
-#   upstream applied to SageAttention3 in 863ffbd).
-# - Replace the hard-coded `nvcc --threads=8` with NVCC_THREADS (see above).
-# - Drop -Xptxas=-v, which prints thousands of lines of per-kernel register
-#   stats and buries real errors in the log.
+# Patch SageAttention's setup.py for a multi-architecture build: C++20 for
+# PyTorch 2.13+, configurable nvcc threads, a quieter log, and per-extension
+# GPU architectures (the Hopper-only kernels can't be compiled for other GPUs).
+# See build/patch_sageattention_setup.py for details.
+COPY build/patch_sageattention_setup.py /build/patch_sageattention_setup.py
 RUN git clone https://github.com/thu-ml/SageAttention.git /build/SageAttention && \
     cd /build/SageAttention && \
     git -c advice.detachedHead=false checkout tags/${SAGEATTENTION_VERSION} && \
-    sed -i 's/"-std=c++17",[[:space:]]*//' setup.py && \
-    ! grep -n 'std=c++17' setup.py && \
-    sed -i "s/\"--threads=8\"/\"--threads=${NVCC_THREADS}\"/" setup.py && \
-    grep -q "\"--threads=${NVCC_THREADS}\"" setup.py && \
-    sed -i 's/"-Xptxas=-v",[[:space:]]*//' setup.py && \
-    ! grep -n 'Xptxas=-v' setup.py
+    NVCC_THREADS=${NVCC_THREADS} python3 /build/patch_sageattention_setup.py setup.py
 
 # On failure, repeat the error lines at the end of the log, so they are visible
 # in the CI summary instead of somewhere in hours of compiler output.

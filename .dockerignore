@@ -1,0 +1,3 @@
+# Keep local runtime data (models, outputs, venv, ...) out of the build context.
+compose/
+.git/
